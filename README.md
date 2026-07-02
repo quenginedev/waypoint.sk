@@ -58,9 +58,216 @@ See [docs/PLATFORMS.md](docs/PLATFORMS.md) for paths and notes per assistant.
 | **worker** | Single-task implementation in git worktree |
 | **validator** | Adversarial assertion verification |
 
-Flow diagrams: [docs/WAYPOINT-FLOW.md](docs/WAYPOINT-FLOW.md)
+Full reference: [docs/WAYPOINT-FLOW.md](docs/WAYPOINT-FLOW.md)
 
-## Agent-callable CLI
+---
+
+## How Waypoint Works
+
+Waypoint Skills is a **structured agent workflow** for building software with AI assistants. You install it once (skills + agents + rules), then drive work from any git project with `/wp`. The framework handles planning, serial execution, git isolation, and adversarial validation — without replacing your assistant.
+
+### End-to-end flow
+
+```mermaid
+flowchart LR
+  Install["1. Install Waypoint Skills"] --> Bootstrap["2. Bootstrap .wp/ in project"]
+  Bootstrap --> Trigger["3. /wp objective"]
+  Trigger --> Scope["4. Scope → user approves"]
+  Scope --> Contract["5. Contract → user approves"]
+  Contract --> Plan["6. Plan tasks"]
+  Plan --> Loop["7. Worker → Validator loop"]
+  Loop --> Done["8. Complete"]
+```
+
+1. **Install** — `install.sh` drops skills, agents, and rules into your assistant's native config (Cursor, Claude, Codex, Antigravity, …).
+2. **Bootstrap** — First `/wp` in a project creates `.wp/` runtime state (or run `waypoint bootstrap`).
+3. **Trigger** — `/wp [objective]` or `/wp @id [objective]` starts or resumes an instance.
+4. **Scope** — Orchestrator drafts what is in/out of scope; you reply `approve scope`.
+5. **Contract** — Behavior assertions (A-01, A-02, …) are written; you reply `approve contract`. **No app code until approved.**
+6. **Plan** — Work is split into serial tasks in `active_plan.md`.
+7. **Execute** — Worker implements one task → Validator verifies → next task (or remediation on BLOCK).
+8. **Complete** — All tasks pass validation; instance marked done.
+
+### Architecture
+
+```mermaid
+flowchart TB
+  subgraph User["You"]
+    U["/wp objective"]
+    U2["approve scope / contract"]
+  end
+
+  subgraph Router["wp Router (skill)"]
+    R1["Parse @mid + flags"]
+    R2["Bootstrap .wp/"]
+    R3["Phase detection"]
+    R4["Delegate → Orchestrator"]
+  end
+
+  subgraph State["Per-instance state (.wp/instances/mid/)"]
+    MP["mission_profile.md"]
+    VC["validation_contract.md"]
+    AP["active_plan.md"]
+    MC["mission_control.md"]
+    HO["handoffs/"]
+  end
+
+  subgraph Agents["Subagents"]
+    O["Orchestrator"]
+    W["Worker"]
+    V["Validator"]
+  end
+
+  subgraph Git["Code isolation"]
+    WT["worktree_root"]
+  end
+
+  U --> R1 --> R2 --> R3 --> R4 --> O
+  U2 --> O
+  O <--> MP & VC & AP & MC
+  O --> W --> HO
+  O --> V --> HO
+  W --> WT
+  V --> WT
+```
+
+The **wp router** only bootstraps and routes — it never writes application code. The **orchestrator** owns planning and delegation. The **worker** implements exactly one task. The **validator** adversarially checks assertions and emits `CLEAR` or `BLOCK`.
+
+### Execution pipeline
+
+```mermaid
+stateDiagram-v2
+  [*] --> Scope
+  Scope --> Contract: approve scope
+  Contract --> Plan: approve contract
+  Plan --> Delegation: tasks ready
+  Delegation --> Negotiation: worker handoff
+  Negotiation --> Delegation: gate CLEAR
+  Negotiation --> Plan: gate BLOCK
+  Delegation --> Complete: all tasks done
+```
+
+| Phase | Who runs it | What happens |
+|-------|-------------|--------------|
+| **Scope** | Orchestrator + you | Objective, in/out scope, allowed paths → `mission_profile.md` |
+| **Contract** | Orchestrator + you | Implementation-agnostic assertions → `validation_contract.md` |
+| **Plan** | Orchestrator | Serial tasks linked to assertions → `active_plan.md` |
+| **Delegation** | Orchestrator → Worker | One task `in_progress`; worker edits `worktree_root` only |
+| **Negotiation** | Orchestrator → Validator | Validator verifies contract; gate CLEAR or BLOCK |
+| **Complete** | Orchestrator | All tasks validated |
+
+### Worker → Validator loop
+
+```mermaid
+sequenceDiagram
+  participant O as Orchestrator
+  participant W as Worker
+  participant V as Validator
+  participant WT as worktree_root
+
+  O->>W: handoff (task, assertions, bounds)
+  W->>WT: implement (ponytail — minimal diff)
+  W->>O: feature_T1_log.md
+  O->>V: validate (same mid + worktree)
+  V->>WT: run checks, verify assertions
+  V->>O: validation_T1_report.md (CLEAR|BLOCK)
+  alt CLEAR
+    O->>O: next task
+  else BLOCK
+    O->>O: remediation or contract revise
+  end
+```
+
+Inter-agent messages use **caveman wire** (compressed handoffs in `.wp/instances/<mid>/handoffs/`). User-facing scope and contract dialogue stays in normal prose.
+
+### Runtime directory (`.wp/`)
+
+Every git project gets a local `.wp/` folder (gitignored):
+
+```
+.wp/
+├── registry.md              # all active instances
+├── agents/                  # orchestrator persona
+├── skills/                  # caveman-wire protocol
+├── hooks/                   # worktree + assertion scripts
+└── instances/<mid>/
+    ├── instance_meta.md     # worktree_root, branch
+    ├── mission_profile.md   # scope
+    ├── validation_contract.md
+    ├── active_plan.md       # serial tasks
+    ├── mission_control.md   # ledger, pause, metrics
+    └── handoffs/            # worker logs + validation reports
+```
+
+### Triggers and lifecycle
+
+| Input | Example | Effect |
+|-------|---------|--------|
+| `/wp` | `/wp add user auth` | Start/resume `default` instance |
+| `/wp @id` | `/wp @api-payments Stripe webhooks` | New instance + isolated git worktree |
+| `wp: list` | — | Show all instances (read-only) |
+| `wp: status` | — | Instance dashboard |
+| `wp: resume @id` | — | Continue at detected phase |
+| `wp: pause @id` | — | Halt orchestrator loop |
+| `wp: abort @id` | — | Archive instance |
+
+### Multi-instance parallelism
+
+Non-default `@id` instances get their own **git worktree** at `../<ProjectName>-missions/<mid>/`. State stays centralized in `.wp/` (symlinked into each worktree).
+
+```mermaid
+flowchart LR
+  PR["project_root + .wp/"]
+  WT1["../Project-missions/api/"]
+  WT2["../Project-missions/web/"]
+  PR --> WT1
+  PR --> WT2
+```
+
+| Rule | Policy |
+|------|--------|
+| Parallel OK | Different `@mid` → different worktrees |
+| Serial only | One worker per worktree at a time |
+| Validator | Must match worker's `mid` + `worktree_root` |
+| Isolation | Validator never reads worker chat history |
+
+### Install → first `/wp` (platform-agnostic)
+
+```mermaid
+flowchart TD
+  A["GitHub URL or clone"] --> B["install.sh --platform auto"]
+  B --> C{assistant}
+  C -->|Cursor| D["~/.cursor/skills, agents, rules"]
+  C -->|Claude| E["~/.claude/skills, agents"]
+  C -->|Codex| F["~/.codex/skills"]
+  C -->|Antigravity| G["~/.gemini/antigravity/skills"]
+  B --> H["Assistant loads wp skill"]
+  H --> I["/wp in any git repo"]
+```
+
+### Companion skills and rules
+
+| Skill / rule | Role |
+|--------------|------|
+| **wp** | Router — bootstrap `.wp/`, parse triggers, delegate |
+| **caveman** | Token-efficient inter-agent handoffs |
+| **ponytail** | YAGNI implementation ladder for workers |
+| **waypoint** | Install, doctor, bootstrap CLI |
+| **adversarial-context-isolation** | Validator runs blind to worker reasoning |
+| **serial-git-enforcement** | Clean git handoffs; one editor per worktree |
+
+### Quick start after install
+
+```text
+cd my-git-project
+/wp @feature-x build settings page
+# → approve scope
+# → approve contract
+# → orchestrator runs worker T1, validator, T2, …
+wp: status @feature-x
+```
+
+---
 
 ```bash
 ./scripts/waypoint doctor
@@ -102,22 +309,10 @@ waypoint.sk/
 │   └── waypoint
 └── docs/
     ├── PLATFORMS.md
-    └── WAYPOINT-FLOW.md
+    └── WAYPOINT-FLOW.md      # extended flow reference
 ```
 
-## How it uses your agentic system
-
-Waypoint Skills **extends** the assistant you already have — it does not replace it:
-
-1. **Skills** (`SKILL.md`) — open standard; drop-in per platform skills directory
-2. **Agents** — subagent personas where the platform supports them (Cursor, Claude Code)
-3. **Rules** — workspace policies (Cursor `.mdc`, Antigravity `.agent/rules/`)
-4. **Hooks** — templates for Cursor; shell scripts usable anywhere
-5. **Scripts** — `waypoint` CLI for install, doctor, bootstrap
-
-The **wp** router bootstraps per-project `.wp/` state; workers edit in isolated worktrees; validators verify against user-approved contracts.
-
-## Uninstall
+---
 
 ```bash
 ./scripts/uninstall.sh --platform auto --global
