@@ -1,0 +1,281 @@
+#!/usr/bin/env bash
+# waypoint — Waypoint Skills CLI (agent-callable)
+#
+# Usage:
+#   waypoint install [--platform auto|NAME] [--global|--local]
+#   waypoint uninstall [--platform auto] [--global|--local]
+#   waypoint status [--platform cursor] [--global|--local]
+#   waypoint doctor
+#   waypoint detect
+#   waypoint bootstrap [--mid ID] [--project-root PATH]
+#   waypoint instances
+#   waypoint instance [--mid ID]
+#
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+# shellcheck source=lib/common.sh
+source "${SCRIPT_DIR}/lib/common.sh"
+WAYPOINT_REPO_ROOT="$REPO_ROOT"
+
+cmd="${1:-help}"
+shift || true
+
+case "$cmd" in
+  install)
+    exec "${SCRIPT_DIR}/install.sh" "$@"
+    ;;
+  uninstall)
+    exec "${SCRIPT_DIR}/uninstall.sh" "$@"
+    ;;
+  detect)
+    exec "${SCRIPT_DIR}/detect-platform.sh" "$@"
+    ;;
+  status)
+    SCOPE="global"
+    PLATFORM="cursor"
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --global) SCOPE="global"; shift ;;
+        --local) SCOPE="local"; shift ;;
+        --platform) PLATFORM="$2"; shift 2 ;;
+        *) break ;;
+      esac
+    done
+    BASE="$(resolve_install_base "$PLATFORM" "$SCOPE")"
+    skills_dir="$(platform_config "$PLATFORM" skills)"
+    agents_dir="$(platform_config "$PLATFORM" agents)"
+    rules_dir="$(platform_config "$PLATFORM" rules)"
+    rules_ext="$(platform_config "$PLATFORM" rules_ext)"
+    [[ -z "$rules_ext" || "$rules_ext" == "null" ]] && rules_ext=".mdc"
+    echo "Waypoint Skills status (platform=$PLATFORM scope=$SCOPE)"
+    echo "base: $BASE"
+    echo ""
+    printf "%-10s %-8s %s\n" "TYPE" "OK?" "PATH"
+    if [[ -n "$skills_dir" && "$skills_dir" != "null" ]]; then
+      for skill in $(read_manifest_skills); do
+        p="${BASE}/${skills_dir}/${skill}/SKILL.md"
+        [[ -f "$p" ]] && ok="yes" || ok="no"
+        printf "%-10s %-8s %s\n" "skill" "$ok" "$p"
+      done
+    fi
+    if [[ -n "$agents_dir" && "$agents_dir" != "null" ]]; then
+      for agent in $(read_manifest_agents); do
+        p="${BASE}/${agents_dir}/${agent}.md"
+        [[ -f "$p" ]] && ok="yes" || ok="no"
+        printf "%-10s %-8s %s\n" "agent" "$ok" "$p"
+      done
+    fi
+    if [[ -n "$rules_dir" && "$rules_dir" != "null" ]]; then
+      for rule in $(read_manifest_rules); do
+        p="${BASE}/${rules_dir}/${rule}${rules_ext}"
+        [[ -f "$p" ]] && ok="yes" || ok="no"
+        printf "%-10s %-8s %s\n" "rule" "$ok" "$p"
+      done
+    fi
+    ;;
+  doctor)
+    echo "Waypoint Skills doctor"
+    command -v jq >/dev/null 2>&1 && echo "jq: ok" || echo "jq: MISSING (required for install)"
+    command -v git >/dev/null 2>&1 && echo "git: ok" || echo "git: MISSING (required for worktrees)"
+    [[ -f "${REPO_ROOT}/manifest.json" ]] && echo "manifest: ok" || echo "manifest: MISSING"
+  echo ""
+  echo "Platforms:"
+    for p in $(list_platforms); do
+      gb="$(platform_config "$p" global_base)"
+      found="no"
+      [[ -n "$gb" && "$gb" != "null" && -d "$(expand_path "$gb")" ]] && found="yes"
+      echo "  $(platform_config "$p" label) ($p): $found"
+    done
+    ;;
+  bootstrap|mission-bootstrap)
+    MID="default"
+    PROJECT_ROOT="$(pwd)"
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --mid) MID="$2"; shift 2 ;;
+        --project-root) PROJECT_ROOT="$2"; shift 2 ;;
+        *) die "unknown arg: $1" ;;
+      esac
+    done
+    if [[ ! "$MID" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+      die "invalid mid: $MID"
+    fi
+    INST=".wp/instances/${MID}"
+    mkdir -p .wp/{agents,skills,hooks,instances/${MID}/handoffs}
+    grep -qxF '.wp/' .gitignore 2>/dev/null || echo '.wp/' >> .gitignore
+
+    ORCH_SRC="${REPO_ROOT}/packages/agents/orchestrator.md"
+    cp -n "$ORCH_SRC" .wp/agents/orchestrator.md 2>/dev/null || true
+    cp -n "${REPO_ROOT}/packages/skills/wp/caveman-wire.md" .wp/skills/ 2>/dev/null || true
+    cp -n "${REPO_ROOT}/packages/hooks/templates/"*.sh .wp/hooks/ 2>/dev/null || true
+    chmod +x .wp/hooks/*.sh 2>/dev/null || true
+
+    ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+    [[ -f .wp/registry.md ]] || cat >.wp/registry.md <<EOF
+# Instance Registry
+
+| mid | objective | phase | pause | worktree_root | updated |
+|-----|-----------|-------|-------|---------------|---------|
+EOF
+
+    if [[ ! -f "${INST}/instance_meta.md" ]]; then
+      WORKTREE_ROOT="$PROJECT_ROOT"
+      if [[ "$MID" != "default" ]] && [[ -x .wp/hooks/mission-worktree-bootstrap.sh ]]; then
+        .wp/hooks/mission-worktree-bootstrap.sh \
+          --project-root "$PROJECT_ROOT" \
+          --mid "$MID" \
+          --meta-out "${INST}/instance_meta.md" || true
+        if [[ -f "${INST}/instance_meta.md" ]]; then
+          WORKTREE_ROOT="$(grep '^\*\*worktree_root:\*\*' "${INST}/instance_meta.md" | sed 's/.*\*\* //')"
+        fi
+      else
+        cat >"${INST}/instance_meta.md" <<EOF
+# Instance Meta
+
+**mid:** ${MID}
+**framework_version:** 1.3.0
+**project_root:** ${PROJECT_ROOT}
+**worktree_root:** ${PROJECT_ROOT}
+**branch:** —
+**worktree_parent:** —
+**provisioned_at:** ${ISO}
+EOF
+      fi
+      for tmpl in mission_profile validation_contract active_plan mission_control; do
+        [[ -f "${INST}/${tmpl}.md" ]] && continue
+        case "$tmpl" in
+          mission_profile) cat >"${INST}/${tmpl}.md" <<EOF
+# Instance Profile
+
+**mid:** ${MID}
+**Objective:**
+
+**Success definition:**
+
+## In scope
+
+-
+
+## Out of scope
+
+-
+
+## Technical boundaries
+- **Allowed paths:**
+- **Forbidden paths:**
+
+## Constraints
+
+- **Implementation:** ponytail full
+- **Inter-agent comms:** caveman wire
+- **Code root:** ${WORKTREE_ROOT}
+
+## Open questions
+
+-
+EOF
+            ;;
+          validation_contract) cat >"${INST}/${tmpl}.md" <<EOF
+# Validation Contract
+
+**mid:** ${MID}
+**Status:** draft
+**Approved:** no
+
+## Assertions
+
+| ID | Behavior | Verification method |
+|----|----------|---------------------|
+| A-01 | | |
+
+## Approval
+
+Set \`Approved: yes\` after user confirms contract.
+EOF
+            ;;
+          active_plan) cat >"${INST}/${tmpl}.md" <<EOF
+# Active Plan
+
+**mid:** ${MID}
+**Status:** current task — | blocked — no
+
+## Tasks
+
+## Plan Changelog
+
+| Date | Change | Reason |
+|------|--------|--------|
+EOF
+            ;;
+          mission_control) cat >"${INST}/${tmpl}.md" <<EOF
+# Instance Control
+
+**framework_version:** 1.3.0
+**mid:** ${MID}
+**bootstrapped_at:** ${ISO}
+**worktree_root:** ${WORKTREE_ROOT}
+**Pause:** inactive
+
+## Dashboard
+
+| Metric | Value |
+|--------|-------|
+| Tasks complete | 0 / 0 |
+| Current task | — |
+| Blocked | no |
+
+## Ledger
+EOF
+            ;;
+        esac
+      done
+      log "instance bootstrapped: ${INST}"
+    else
+      log "instance exists: ${INST}"
+    fi
+    echo "🚀 Waypoint Skills v1.3. Instance \`${MID}\` at \`${INST}/\`."
+    ;;
+  instances|mission-list)
+    REG=".wp/registry.md"
+    [[ -f "$REG" ]] && cat "$REG" || echo "No registry. Run: waypoint bootstrap"
+    ;;
+  instance|mission-status)
+    MID=""
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --mid) MID="$2"; shift 2 ;;
+        *) die "unknown arg: $1" ;;
+      esac
+    done
+    if [[ -z "$MID" ]]; then
+      "$0" instances
+      exit 0
+    fi
+    INST=".wp/instances/${MID}"
+    for f in instance_meta.md mission_profile.md validation_contract.md active_plan.md mission_control.md; do
+      echo "=== $f ==="
+      [[ -f "${INST}/${f}" ]] && cat "${INST}/${f}" || echo "(missing)"
+      echo ""
+    done
+    ;;
+  help|--help|-h)
+    cat <<'EOF'
+Waypoint Skills CLI
+
+  waypoint install [--platform auto] [--global|--local]
+  waypoint uninstall [--platform auto] [--global|--local]
+  waypoint detect
+  waypoint doctor
+  waypoint status [--platform NAME] [--global|--local]
+  waypoint bootstrap [--mid ID]
+  waypoint instances
+  waypoint instance --mid ID
+EOF
+    ;;
+  *)
+    die "unknown command: $cmd (try: waypoint help)"
+    ;;
+esac

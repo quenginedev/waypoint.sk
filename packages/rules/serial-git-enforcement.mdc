@@ -1,0 +1,77 @@
+---
+description: Serial git enforcement for mission workers — one active writer per git worktree, verified clean codebase between sub-tasks. Multi-instance parallelism allowed when each mid has a distinct worktree_root.
+alwaysApply: true
+---
+
+# Serial Git Enforcement
+
+1. **No Concurrent Edits per worktree:** Only one Worker or Validator may mutate a given `worktree_root` at any moment. Parallel execution is allowed across **distinct worktrees** (different `mid` values).
+2. **Clean Slate Principle:** Every worker must inherit a verified codebase from the previous worker **in the same worktree**.
+
+## Instance Context (v1.3)
+
+| Field | Role |
+|-------|------|
+| `mid` | Mission instance id |
+| `worktree_root` | Git working tree for code edits |
+| `wp_root` | `.wp/instances/<mid>/` — plan/handoffs (not code) |
+
+Workers and validators run `git status` in `worktree_root`, not `project_root`, unless they are the same path (`default` mid).
+
+## Worker Start Checklist
+
+Before Execute phase (in `worktree_root`):
+
+```bash
+cd "$worktree_root"
+git status --porcelain   # must be empty OR only expected task files
+git stash list           # note any stashes — do not inherit hidden state
+```
+
+- **Empty tree required** unless the in-progress task explicitly owns the current diff
+- Stray edits from a prior task in the same worktree → stop, commit/revert/stash with orchestrator approval
+- Stray edits in a **different** worktree → not this worker's concern; do not touch
+
+## Worker End Checklist
+
+Before handoff (in `worktree_root`):
+
+```bash
+cd "$worktree_root"
+git status --porcelain   # only files in task scope
+git diff --stat          # matches handoff "Implemented" section
+```
+
+Handoff must include `git:` and `worktree:` fields. Validator inherits the same worktree + scoped diff.
+
+## Concurrency Matrix
+
+| Operation | Parallel OK? |
+|-----------|----------------|
+| Grep, Read, glob, docs, reviews | Yes |
+| Write/Edit in **different** worktrees (different `mid`) | Yes |
+| Write/Edit in the **same** worktree | No — one active editor |
+| Orchestrator plan/contract writes (wp_root only) | Yes — no app code |
+| Two workers, same `worktree_root` | **No** — halt both |
+
+## Multi-Worktree Parallelism
+
+When framework v1.3 provisions git worktrees per `mid`:
+
+```
+project_root:     /path/HerbalTech
+worktree A:       /path/HerbalTech-missions/api-payments   (mid: api-payments)
+worktree B:       /path/HerbalTech-missions/web-checkout   (mid: web-checkout)
+```
+
+Worker A and Worker B may run simultaneously. Each must stay in its own `worktree_root`.
+
+Shared `.wp/` state (via symlink in worktree) is updated by orchestrator/bookkeeping sequentially per `mid` — not by workers directly.
+
+## Violations
+
+- Two workers editing the **same** worktree → halt both; orchestrator re-serializes plan for that `mid`
+- Worker edits `project_root` when `worktree_root` differs → validator BLOCK
+- Uncommitted stray changes at worker start → worker blocked until tree is clean
+- Handoff with undeclared local changes → validator treats as **fail**
+- Validator reads handoffs from wrong `mid` → BLOCK (cross-instance contamination)

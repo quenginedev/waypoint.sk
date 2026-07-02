@@ -1,0 +1,91 @@
+{
+  "name": "waypoint.sk",
+  "display_name": "Waypoint Skills",
+  "version": "1.3.0",
+  "description": "Waypoint Skills — multi-platform agentic skills distribution (wp framework, agents, rules, hooks)",
+  "framework_version": "1.3.0",
+  "platforms": {
+    "cursor": {
+      "label": "Cursor",
+      "global_base": "~/.cursor",
+      "local_base": ".cursor",
+      "skills": "skills",
+      "agents": "agents",
+      "rules": "rules",
+      "rules_ext": ".mdc",
+      "hook_templates": "hooks/templates"
+    },
+    "claude": {
+      "label": "Claude Code",
+      "global_base": "~/.claude",
+      "local_base": ".claude",
+      "skills": "skills",
+      "agents": "agents",
+      "rules": null,
+      "hook_templates": null
+    },
+    "codex": {
+      "label": "OpenAI Codex",
+      "global_base": "~/.codex",
+      "local_base": ".codex",
+      "skills": "skills",
+      "agents": null,
+      "rules": null,
+      "hook_templates": null
+    },
+    "antigravity": {
+      "label": "Google Antigravity",
+      "global_base": "~/.gemini/antigravity",
+      "local_base": ".agent",
+      "skills": "skills",
+      "agents": null,
+      "rules": "rules",
+      "rules_ext": ".md",
+      "hook_templates": null
+    },
+    "copilot": {
+      "label": "GitHub Copilot / VS Code",
+      "global_base": null,
+      "local_base": ".github",
+      "skills": "skills",
+      "agents": null,
+      "rules": null,
+      "hook_templates": null
+    },
+    "gemini_cli": {
+      "label": "Gemini CLI",
+      "global_base": "~/.gemini",
+      "local_base": ".gemini",
+      "skills": "skills",
+      "agents": null,
+      "rules": null,
+      "hook_templates": null
+    }
+  },
+  "packages": {
+    "skills": ["wp", "caveman", "ponytail", "waypoint"],
+    "agents": [
+      "wp-router",
+      "orchestrator",
+      "worker",
+      "validator",
+      "scrutiny-validator",
+      "user-testing-validator",
+      "inspiration-scout"
+    ],
+    "rules": [
+      "adversarial-context-isolation",
+      "serial-git-enforcement"
+    ],
+    "hook_templates": [
+      "mission-worktree-bootstrap.sh",
+      "run-assertions.sh"
+    ]
+  },
+  "agent_scripts": {
+    "cli": "scripts/waypoint",
+    "install": "scripts/install.sh",
+    "uninstall": "scripts/uninstall.sh",
+    "detect": "scripts/detect-platform.sh"
+  }
+}

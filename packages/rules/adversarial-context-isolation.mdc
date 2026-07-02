@@ -1,0 +1,57 @@
+---
+description: Adversarial context isolation for Orchestrator, Worker, and Validator agent switches. Enforces zero sunk-cost bias, validator context blindness, instance-scoped artifact reads, and model seat separation.
+alwaysApply: true
+---
+
+# Adversarial Context Isolation
+
+**Target:** All Agent Switches
+
+1. **Zero Sunk-Cost Bias:** When transitioning from a Worker execution to a Validator execution, you must completely clear the current chat history or start a new prompt session.
+2. **Context Blindness:** The Validator agents are strictly forbidden from reading the chat history or chain-of-thought of the Worker that implemented the feature. They must evaluate the changed codebase and `wp_root/validation_contract.md` with zero prior assumptions.
+3. **Instance Isolation (v1.3):** Validator must verify the same `mid` and `worktree_root` as the worker handoff. Never read artifacts from `.wp/instances/<other>/`.
+4. **Model Seat Enforcement:** 
+   - Orchestrator: Must run on slow reasoning models (e.g., o1-mini, Claude 3.7 Sonnet with thinking).
+   - Worker: Must run on fast, highly fluent coding models (e.g., standard Claude 3.7 Sonnet).
+   - Validator: Must run on a completely different model provider family than the active Worker to eliminate shared training-data biases.
+
+## Switch Protocol
+
+When delegating between mission agents:
+
+| Transition | Required action |
+|------------|-----------------|
+| Worker → Validator | New chat or cleared session; validator reads only `wp_root/*`, git diff in `worktree_root`, and handoff files for same `mid` |
+| Validator → Orchestrator | Negotiation Boundary uses validation report + contract — not worker reasoning |
+| Any → Worker | Load `wp_root/active_plan.md`, assertion IDs, `worktree_root`, and injected `.wp/skills/` only |
+
+## Validator Allowlist (read only, same `mid`)
+
+- `wp_root/validation_contract.md`
+- `wp_root/active_plan.md`
+- `wp_root/mission_profile.md`
+- `wp_root/instance_meta.md`
+- `wp_root/handoffs/feature_*_log.md` (facts only — not worker rationale)
+- `wp_root/handoffs/validation_*_report.md`
+- Changed files via `git diff` in `worktree_root` / direct file read
+
+Where `wp_root = .wp/instances/<mid>/`.
+
+## Validator Denylist
+
+- Prior chat turns from the worker session
+- Worker chain-of-thought, planning prose, or self-evaluation narrative
+- Treating worker handoff recommendations as evidence — verify independently
+- Any artifact under `.wp/instances/<other>/` where `other != mid`
+
+## Model Seat Check
+
+Before spawning a subagent, confirm seat assignment:
+
+```
+Orchestrator → slow reasoning / extended thinking model
+Worker       → fast coding model (same provider as orchestrator is OK)
+Validator    → different provider family than the Worker that shipped the code
+```
+
+If the validator cannot run on a different provider, state the constraint and run adversarial checks with explicit counterexample hunting.
