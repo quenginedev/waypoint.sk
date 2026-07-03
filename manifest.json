@@ -63,7 +63,16 @@
     }
   },
   "packages": {
-    "skills": ["wp", "caveman", "ponytail", "waypoint"],
+    "skills": [
+      "wp",
+      "caveman",
+      "ponytail",
+      "waypoint",
+      "impeccable",
+      "design-taste-frontend",
+      "gpt-taste",
+      "stitch-design-taste"
+    ],
     "agents": [
       "wp-router",
       "orchestrator",
@@ -83,9 +92,16 @@
     ]
   },
   "agent_scripts": {
-    "cli": "scripts/waypoint",
+    "cli": "cli/bin/cli.js",
+    "cli_legacy": "scripts/waypoint",
     "install": "scripts/install.sh",
     "uninstall": "scripts/uninstall.sh",
-    "detect": "scripts/detect-platform.sh"
+    "detect": "scripts/detect-platform.sh",
+    "npm": "waypoint-skills"
+  },
+  "install": {
+    "npm": "npx waypoint-skills install -y",
+    "skills_cli": "npx skills add quenginedev/waypoint.sk -g -y",
+    "github": "quenginedev/waypoint.sk"
   }
 }

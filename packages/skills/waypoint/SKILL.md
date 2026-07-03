@@ -8,7 +8,7 @@ description: >-
 
 # Waypoint Skills (install skill)
 
-Install [waypoint.sk](https://github.com/YOUR_USER/waypoint.sk) into any supported AI assistant.
+Install [waypoint.sk](https://github.com/quenginedev/waypoint.sk) into any supported AI assistant.
 
 ## Supported platforms
 
@@ -16,27 +16,36 @@ Cursor, Claude Code, Codex, Antigravity, GitHub Copilot, Gemini CLI — see `doc
 
 ## Install (agent executes)
 
-```bash
-REPO="/path/to/waypoint.sk"
-"$REPO/scripts/waypoint" detect
-"$REPO/scripts/waypoint" install --platform auto --global
+**Recommended — full framework (skills + agents + rules + hooks):**
 
-# One-liner from GitHub
-curl -fsSL https://raw.githubusercontent.com/YOUR_USER/waypoint.sk/main/scripts/install.sh | bash -s -- --platform auto --global
+```bash
+npx waypoint-skills install -y
+npx waypoint-skills install --platform cursor --global
+npx waypoint-skills install --platform claude --global
 ```
 
-## Single platform
+**Skills only** via [skills CLI](https://skills.sh):
 
 ```bash
-"$REPO/scripts/waypoint" install --platform claude --global
-"$REPO/scripts/waypoint" install --platform cursor --local
+npx skills add quenginedev/waypoint.sk -g -y
+npx skills add quenginedev/waypoint.sk --skill wp --skill ponytail -g -y
+npx skills add quenginedev/waypoint.sk --list
+```
+
+**From git clone or curl:**
+
+```bash
+git clone https://github.com/quenginedev/waypoint.sk.git
+cd waypoint.sk && npx waypoint-skills install -y
+
+curl -fsSL https://raw.githubusercontent.com/quenginedev/waypoint.sk/main/scripts/install.sh | bash -s -- --platform auto --global
 ```
 
 ## Bootstrap wp in cwd git project
 
 ```bash
-"$REPO/scripts/waypoint" bootstrap
-"$REPO/scripts/waypoint" bootstrap --mid api-payments
+npx waypoint-skills bootstrap
+npx waypoint-skills bootstrap --mid api-payments
 ```
 
 Then: `/wp [objective]` or `wp: list`
@@ -44,14 +53,14 @@ Then: `/wp [objective]` or `wp: list`
 ## Verify
 
 ```bash
-"$REPO/scripts/waypoint" doctor
-"$REPO/scripts/waypoint" status --platform cursor --global
-"$REPO/scripts/waypoint" instances
+npx waypoint-skills doctor
+npx waypoint-skills status --platform cursor --global
+npx waypoint-skills instances
 ```
 
 ## Manifest
 
-`manifest.json` — platforms, skills (`wp`, `caveman`, `ponytail`, `waypoint`), agents, rules.
+`manifest.json` — platforms, skills (`wp`, `caveman`, `ponytail`, `waypoint`, taste skills), agents, rules.
 
 ## Flow reference
 

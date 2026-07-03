@@ -107,13 +107,16 @@ cat <<EOF
 
 $(printf '  %s\n' "${INSTALLED[@]}")
 
-Skills: wp, caveman, ponytail, waypoint
+Skills: wp, caveman, ponytail, waypoint, impeccable, design-taste-frontend, gpt-taste, stitch-design-taste
 Trigger: /wp [objective]   or   wp: list | status | resume
 
 CLI:
-  ${REPO_ROOT}/scripts/waypoint doctor
-  ${REPO_ROOT}/scripts/waypoint bootstrap
-  ${REPO_ROOT}/scripts/detect-platform.sh
+  npx waypoint-skills install -y
+  npx waypoint-skills doctor
+  npx waypoint-skills bootstrap
+
+Skills only:
+  npx skills add quenginedev/waypoint.sk -g -y
 
 Docs: docs/PLATFORMS.md, docs/WAYPOINT-FLOW.md
 

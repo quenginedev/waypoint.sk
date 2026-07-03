@@ -6,17 +6,30 @@ Repo: **waypoint.sk** · Display name: **Waypoint Skills**
 
 ## Quick install
 
-Replace `YOUR_USER` with your GitHub org/user:
+**Recommended — npx CLI** (detects your assistants, installs skills + agents + rules):
+
+```bash
+npx waypoint-skills install -y
+```
+
+**Skills only** via [skills CLI](https://skills.sh) (no agents/rules):
+
+```bash
+npx skills add quenginedev/waypoint.sk -g -y
+npx skills add quenginedev/waypoint.sk --skill wp --skill ponytail -g -y
+```
+
+**From GitHub** (curl or clone):
 
 ```bash
 # Auto-detect installed assistants and install globally
-curl -fsSL https://raw.githubusercontent.com/YOUR_USER/waypoint.sk/main/scripts/install.sh | bash -s -- --platform auto --global
+curl -fsSL https://raw.githubusercontent.com/quenginedev/waypoint.sk/main/scripts/install.sh | bash -s -- --platform auto --global
 
 # Or clone and install
-git clone https://github.com/YOUR_USER/waypoint.sk.git
+git clone https://github.com/quenginedev/waypoint.sk.git
 cd waypoint.sk
-./scripts/detect-platform.sh
-./scripts/install.sh --platform auto --global
+npx waypoint-skills install -y
+# or: ./scripts/install.sh --platform auto --global
 ```
 
 **Single platform:**
@@ -50,6 +63,10 @@ See [docs/PLATFORMS.md](docs/PLATFORMS.md) for paths and notes per assistant.
 | **caveman** | `caveman mode` | Compressed inter-agent communication |
 | **ponytail** | `ponytail`, `yagni` | Minimal implementation ladder |
 | **waypoint** | install, doctor | Install and manage Waypoint Skills |
+| **impeccable** | `/impeccable` | Production-grade frontend design & UI craft (Apache 2.0) |
+| **design-taste-frontend** | `/design-taste-frontend` | Anti-slop landing pages & portfolios (contextual design dials) |
+| **gpt-taste** | `/gpt-taste` | Awwwards-level GSAP motion & layout (randomized hero/bento) |
+| **stitch-design-taste** | `/stitch-design-taste` | Semantic `DESIGN.md` for Google Stitch screen generation |
 
 | Agent | Role |
 |-------|------|
@@ -270,13 +287,14 @@ wp: status @feature-x
 ---
 
 ```bash
-./scripts/waypoint doctor
-./scripts/waypoint status --platform cursor --global
-./scripts/waypoint bootstrap
-./scripts/waypoint bootstrap --mid api-payments
-./scripts/waypoint instances
-./scripts/waypoint instance --mid default
-./scripts/detect-platform.sh
+npx waypoint-skills doctor
+npx waypoint-skills install -y
+npx waypoint-skills status --platform cursor --global
+npx waypoint-skills bootstrap
+npx waypoint-skills bootstrap --mid api-payments
+npx waypoint-skills instances
+npx waypoint-skills instance --mid default
+npx waypoint-skills detect
 ```
 
 ## Start work (any supported assistant)
@@ -297,9 +315,12 @@ Non-default `@id` instances get an isolated git worktree at `../<ProjectName>-mi
 
 ```
 waypoint.sk/
+├── package.json            # npm package (npx waypoint-skills)
+├── cli/bin/cli.js          # Node CLI entry
+├── skills/                 # symlinks → packages/skills (npx skills add discovery)
 ├── manifest.json           # platforms + package list
 ├── packages/
-│   ├── skills/             # wp, caveman, ponytail, waypoint
+│   ├── skills/             # wp, caveman, ponytail, waypoint, impeccable, taste skills
 │   ├── agents/             # wp-router, orchestrator, worker, …
 │   ├── rules/
 │   └── hooks/templates/
@@ -315,7 +336,7 @@ waypoint.sk/
 ---
 
 ```bash
-./scripts/uninstall.sh --platform auto --global
+npx waypoint-skills uninstall --platform auto --global
 ```
 
 ## Framework version
