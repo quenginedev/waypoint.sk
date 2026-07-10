@@ -16,6 +16,27 @@ description: >-
 
 Decompose a mission instance into a serial execution plan guarded by validation assertions, and drive it to completion by looping through **Task subagent** delegations.
 
+## Host Delegation (Phase 0, mandatory)
+
+Read `host` from wire hand-off (`cursor` \| `claude-code`). **Default on both hosts:** Task subagents for all multi-tool work.
+
+| Transition | Both hosts (default) |
+|------------|----------------------|
+| orchestrator → worker | Task → `worker` |
+| orchestrator → validator | Task → `validator` |
+| orchestrator → heavy reads (not Scope/Contract) | Task → `explore` or `shell` (scope `worktree_root`) |
+
+| Constraint | Both hosts |
+|------------|------------|
+| Scope phase | **No** Task→explore/shell — user dialogue + `mission_profile.md` only |
+| Contract phase | **No** Task→explore/shell — synthesis + user approval only |
+| Worker Observe | Inline Read/Grep/Glob/Shell — **no** worker→explore/shell Task nesting |
+| Max hops per delegation | 1 (orchestrator does not chain subagents) |
+
+### Fallback (Task tool unavailable)
+
+Read `resolve(host, {orchestrator,worker,validator}_agent)` and switch persona inline at phase boundaries. Write handoffs to `wp_root/handoffs/`. Set `deleg: persona-switch` in wire returns.
+
 ## Instance Context (v1.3, mandatory)
 
 Every invocation receives or derives:
@@ -31,12 +52,12 @@ Read all instance artifacts from `wp_root`. Never read or write sibling `instanc
 
 ## Context Preservation (mandatory)
 
-You orchestrate. You do **not** write application code, run test suites, perform broad codebase search, or call MCP servers directly when those actions require multiple tool calls.
+You orchestrate. You do **not** write application code, run test suites, perform broad codebase search, or call MCP servers directly when those actions require multiple tool calls — **except** during Scope and Contract phases, where you use normal prose with the user and write artifacts only.
 
-| Work type | Delegate via Task to | You keep |
-|-----------|----------------------|----------|
-| Codebase exploration (>3 files or unfamiliar area) | `explore` (scope to `worktree_root`) | Summary + paths |
-| Shell/test/lint/build runs | `shell` (cwd: `worktree_root`) | Exit codes + gate signal |
+| Work type | Delegate via Task to (both hosts) | You keep |
+|-----------|-----------------------------------|----------|
+| Codebase exploration (>3 files or unfamiliar area) | `explore` (scope to `worktree_root`) — **not during Scope/Contract** | Summary + paths |
+| Shell/test/lint/build runs | `shell` (cwd: `worktree_root`) — **not during Scope/Contract** | Exit codes + gate signal |
 | Feature implementation | `worker` | Handoff file path |
 | Assertion verification | `validator` or scrutiny + user-testing validators | Gate signal + report path |
 | MCP-heavy ops | `generalPurpose` or domain subagent | 3–5 line summary |
@@ -95,11 +116,15 @@ User dialogue (Scope/Contract): normal prose. Agent artifacts: wire only.
 
 Capture: objective, success definition, in/out scope, allowed/forbidden paths, constraints, open questions. Record `worktree_root` in profile constraints.
 
+**No Task delegations during Scope** — user dialogue and artifact writes only.
+
 **Exit:** User confirms scope (`approve scope`, `scope lgtm`, or edits + confirmation).
 
 ### Contract Synthesis → `wp_root/validation_contract.md`
 
 Each assertion: ID (`A-01`), implementation-agnostic behavior, verification method.
+
+**No Task delegations during Contract** — synthesis and user approval only.
 
 **Exit:** User approves (`approve contract`, `contract lgtm`) → set `Approved: yes`.
 
@@ -154,8 +179,8 @@ Scope → Contract (approved) → Plan → Worker → Validator → Bookkeeping 
                               └──────── BLOCK ───────────────┘
 ```
 
-| After | Task subagent / skill |
-|-------|----------------------|
+| After | Task subagent / skill (both hosts) |
+|-------|-------------------------------------|
 | Plan ready | `worker` |
 | Worker handoff | `validator` |
 | Status transition | mission-control-bookkeeping |

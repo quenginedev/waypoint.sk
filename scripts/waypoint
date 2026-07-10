@@ -3,6 +3,8 @@
 #
 # Usage:
 #   waypoint install [--platform auto|NAME] [--global|--local]
+#   waypoint update [--platform auto] [--global|--local] [--project] [--check] [--force]
+#   waypoint migrate
 #   waypoint uninstall [--platform auto] [--global|--local]
 #   waypoint status [--platform cursor] [--global|--local]
 #   waypoint doctor
@@ -10,6 +12,7 @@
 #   waypoint bootstrap [--mid ID] [--project-root PATH]
 #   waypoint instances
 #   waypoint instance [--mid ID]
+#   waypoint check-update
 #
 set -euo pipefail
 
@@ -17,6 +20,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 # shellcheck source=lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+# shellcheck source=lib/version.sh
+source "${SCRIPT_DIR}/lib/version.sh"
 WAYPOINT_REPO_ROOT="$REPO_ROOT"
 
 cmd="${1:-help}"
@@ -25,6 +30,12 @@ shift || true
 case "$cmd" in
   install)
     exec "${SCRIPT_DIR}/install.sh" "$@"
+    ;;
+  update)
+    exec "${SCRIPT_DIR}/update.sh" "$@"
+    ;;
+  migrate)
+    exec "${SCRIPT_DIR}/migrate.sh" "${PWD}" "$REPO_ROOT"
     ;;
   uninstall)
     exec "${SCRIPT_DIR}/uninstall.sh" "$@"
@@ -80,14 +91,41 @@ case "$cmd" in
     command -v jq >/dev/null 2>&1 && echo "jq: ok" || echo "jq: MISSING (required for install)"
     command -v git >/dev/null 2>&1 && echo "git: ok" || echo "git: MISSING (required for worktrees)"
     [[ -f "${REPO_ROOT}/manifest.json" ]] && echo "manifest: ok" || echo "manifest: MISSING"
-  echo ""
-  echo "Platforms:"
+    echo "package version: v$(manifest_package_version)"
+    echo "framework version: v$(manifest_framework_version)"
+    echo ""
+    echo "Platforms:"
     for p in $(list_platforms); do
       gb="$(platform_config "$p" global_base)"
       found="no"
+      mode="—"
       [[ -n "$gb" && "$gb" != "null" && -d "$(expand_path "$gb")" ]] && found="yes"
-      echo "  $(platform_config "$p" label) ($p): $found"
+      if [[ "$found" == "yes" ]]; then
+        mode="$(detect_install_mode "$p" global)"
+      fi
+      echo "  $(platform_config "$p" label) ($p): installed=$found mode=$mode"
     done
+    if [[ -d .wp ]]; then
+      echo ""
+      echo "Project .wp/:"
+      local_fw="$(read_project_framework_version .)"
+      shipped_fw="$(manifest_framework_version)"
+      if [[ -n "$local_fw" ]]; then
+        echo "  framework_version: v${local_fw}"
+        if version_lt "$local_fw" "$shipped_fw"; then
+          echo "  drift: BEHIND shipped v${shipped_fw} — run: npx waypoint-skills update --project"
+        else
+          echo "  drift: ok"
+        fi
+      else
+        echo "  framework_version: unknown — run: npx waypoint-skills update --project"
+      fi
+      if has_in_progress_missions .; then
+        echo "  missions: in progress ($(list_in_progress_instances . | tr '\n' ' '))"
+      else
+        echo "  missions: none in progress"
+      fi
+    fi
     ;;
   bootstrap|mission-bootstrap)
     MID="default"
@@ -106,11 +144,18 @@ case "$cmd" in
     mkdir -p .wp/{agents,skills,hooks,instances/${MID}/handoffs}
     grep -qxF '.wp/' .gitignore 2>/dev/null || echo '.wp/' >> .gitignore
 
-    ORCH_SRC="${REPO_ROOT}/packages/agents/orchestrator.md"
-    cp -n "$ORCH_SRC" .wp/agents/orchestrator.md 2>/dev/null || true
-    cp -n "${REPO_ROOT}/packages/skills/wp/caveman-wire.md" .wp/skills/ 2>/dev/null || true
-    cp -n "${REPO_ROOT}/packages/hooks/templates/"*.sh .wp/hooks/ 2>/dev/null || true
-    chmod +x .wp/hooks/*.sh 2>/dev/null || true
+    FW_VERSION="$(manifest_framework_version)"
+
+    # Legacy v1.2 → v1.3 migration (idempotent)
+    if [[ -f .wp/mission_profile.md && ! -d .wp/instances/default ]]; then
+      bash "${SCRIPT_DIR}/migrations/1.2.0-to-1.3.0.sh" "$PROJECT_ROOT" || true
+    fi
+
+    if [[ ! -f .wp/agents/orchestrator.md ]]; then
+      refresh_project_framework "$PROJECT_ROOT" "$REPO_ROOT"
+    elif [[ ! -f .wp/VERSION ]]; then
+      write_project_framework_version "$PROJECT_ROOT" "$FW_VERSION"
+    fi
 
     ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
@@ -136,7 +181,7 @@ EOF
 # Instance Meta
 
 **mid:** ${MID}
-**framework_version:** 1.3.0
+**framework_version:** ${FW_VERSION}
 **project_root:** ${PROJECT_ROOT}
 **worktree_root:** ${PROJECT_ROOT}
 **branch:** —
@@ -213,7 +258,7 @@ EOF
           mission_control) cat >"${INST}/${tmpl}.md" <<EOF
 # Instance Control
 
-**framework_version:** 1.3.0
+**framework_version:** ${FW_VERSION}
 **mid:** ${MID}
 **bootstrapped_at:** ${ISO}
 **worktree_root:** ${WORKTREE_ROOT}
@@ -237,6 +282,34 @@ EOF
       log "instance exists: ${INST}"
     fi
     echo "🚀 Waypoint Skills v1.3. Instance \`${MID}\` at \`${INST}/\`."
+    # Non-blocking update notice
+    if [[ -f .wp/VERSION ]]; then
+      local_fw="$(read_project_framework_version "$PROJECT_ROOT")"
+      if [[ -n "$local_fw" ]] && version_lt "$local_fw" "$FW_VERSION"; then
+        echo ""
+        echo "UPDATE_AVAILABLE: framework v${FW_VERSION} shipped (project has v${local_fw})."
+        echo "Run when between missions: npx waypoint-skills update --project"
+      fi
+    fi
+    ;;
+  check-update)
+    PROJECT_ROOT="$(pwd)"
+    shipped_fw="$(manifest_framework_version)"
+    if [[ ! -d .wp ]]; then
+      echo "no .wp/ in project"
+      exit 0
+    fi
+    local_fw="$(read_project_framework_version "$PROJECT_ROOT")"
+    if [[ -n "$local_fw" ]] && version_lt "$local_fw" "$shipped_fw"; then
+      echo "UPDATE_AVAILABLE: framework v${shipped_fw} available (project v${local_fw})."
+      echo "Ask user once: update with \`npx waypoint-skills update --project\` when between missions."
+      echo "Continue current task without blocking."
+      if has_in_progress_missions "$PROJECT_ROOT"; then
+        echo "WARN: missions in progress — suggest pause before --project."
+      fi
+      exit 0
+    fi
+    echo "framework up to date (v${local_fw:-$shipped_fw})"
     ;;
   instances|mission-list)
     REG=".wp/registry.md"
@@ -266,11 +339,14 @@ EOF
 Waypoint Skills CLI
 
   waypoint install [--platform auto] [--global|--local]
+  waypoint update [--platform auto] [--global|--local] [--project] [--check] [--force]
+  waypoint migrate
   waypoint uninstall [--platform auto] [--global|--local]
   waypoint detect
   waypoint doctor
   waypoint status [--platform NAME] [--global|--local]
   waypoint bootstrap [--mid ID]
+  waypoint check-update
   waypoint instances
   waypoint instance --mid ID
 EOF

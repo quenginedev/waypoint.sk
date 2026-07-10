@@ -2,9 +2,10 @@
 name: wp
 description: >-
   Intercepts /wp, wp:, and run wp: prompts; bootstraps .wp/
-  framework state with per-instance namespacing and git worktrees; routes to
-  Orchestrator subagent. Part of Waypoint Skills. Supports lifecycle commands
-  (list, status, pause, abort, pivot, resume) scoped by instance id.
+  framework state with per-instance namespacing and git worktrees; routes via
+  Task subagent to Orchestrator on all Task-capable hosts (Cursor, Claude Code).
+  Part of Waypoint Skills. Supports lifecycle commands
+  (list, status, pause, abort, pivot, resume, update) scoped by instance id.
 ---
 
 # wp (Waypoint Skills router)
@@ -50,16 +51,51 @@ description: >-
 | `pause` | Write pause marker to instance `mission_control.md`; halt that instance's loop |
 | `abort` | Archive instance to `.wp/archive/<mid>-YYYY-MM-DD-HHMM/`; confirm with user |
 | `pivot: [new objective]` | Ask: resume / archive+restart / append epic **within scoped `mid`** |
+| `update` | Run `npx waypoint-skills update --check`; if drift, offer `update --project` when between missions |
+| `update --yes` | Run `npx waypoint-skills update --project` if no in-progress tasks (or warn + confirm) |
 
 If objective is empty after stripping prefix, show the lifecycle help block (table above + `wp: [@id] [objective]`).
 
 ## Objective
 
-Bootstrap `.wp/` framework shell when missing, bootstrap **per-instance** state under `.wp/instances/<mid>/`, provision **git worktree** for non-`default` missions, then **delegate to the Orchestrator subagent via Task** — never adopt Orchestrator persona inline. Preserve parent context for routing only.
+Bootstrap `.wp/` framework shell when missing, bootstrap **per-instance** state under `.wp/instances/<mid>/`, provision **git worktree** for non-`default` missions, then **delegate to the Orchestrator subagent via Task** — never adopt Orchestrator persona inline. Preserve parent context for routing only. Use host-aware path lookup (Phase 0) and host-aware nesting limits (Phase 2).
+
+## Phase 0: Host Detection (once per session)
+
+Run **before** workspace precondition. Cache result for the session; do not re-detect on every lifecycle command unless host is unknown.
+
+```bash
+# Detection (either signal → cursor)
+test -d "${project_root}/.cursor" || test -d "${HOME}/.cursor"
+# Else → claude-code
+```
+
+| `host` | Signal |
+|--------|--------|
+| `cursor` | `${project_root}/.cursor/` **or** `~/.cursor/` exists |
+| `claude-code` | neither exists |
+
+Record in session context (wire hand-off includes `host:`). Do not assume either host as default.
+
+### Host path lookup
+
+Resolve every host-specific path through this table. **Never hardcode** `~/.cursor/…` or `.claude/…` literals in runtime instructions — always `resolve(host, key)` then optional fallbacks.
+
+| Key | `cursor` | `claude-code` | Fallback chain (first existing wins) |
+|-----|----------|---------------|--------------------------------------|
+| `ponytail_path` | `~/.cursor/skills/ponytail/SKILL.md` | `.claude/skills/ponytail/SKILL.md` | → `.wp/skills/ponytail.md` |
+| `caveman_path` | `~/.cursor/skills/caveman/SKILL.md` | `.claude/skills/caveman/SKILL.md` | → `.wp/skills/caveman-wire.md` |
+| `verification_hooks_glob` | `~/.cursor/hooks/verification-checkpoint-*.sh` | `.claude/hooks/verification-checkpoint-*.sh` | — (skip if no matches) |
+| `orchestrator_agent` | `~/.cursor/agents/orchestrator.md` | `.claude/agents/orchestrator.md` | → `.wp/agents/orchestrator.md` → `packages/agents/orchestrator.md` |
+| `worker_agent` | `~/.cursor/agents/worker.md` | `.claude/agents/worker.md` | → `.wp/agents/worker.md` |
+| `validator_agent` | `~/.cursor/agents/validator.md` | `.claude/agents/validator.md` | → `.wp/agents/validator.md` |
+| `toolkit_wp_skill` | `~/.cursor/skills/wp/SKILL.md` | `.claude/skills/wp/SKILL.md` | — |
+
+**Missing optional paths:** If resolved path does not exist on disk, skip that optional step silently (same as "user has not declined" for hooks). Mandatory paths (`orchestrator_agent` after bootstrap) must exist at `.wp/agents/orchestrator.md` or be seeded in Phase 1e.
 
 ## Workspace Precondition
 
-Before Phase 1:
+Before Phase 1 (after Phase 0):
 
 1. Confirm workspace is the **target project root** (not home `~` unless user explicitly confirmed).
 2. If unclear, ask the user or call `move_agent_to_root` on the project path.
@@ -78,9 +114,10 @@ Before Phase 1:
 **Path constants** (compute on every invocation):
 
 ```
+host             = cursor | claude-code (Phase 0, cached per session)
 project_root     = absolute workspace root (git repo)
 mid              = parsed mission id (default: default)
-wp_root    = .wp/instances/<mid>/
+wp_root          = .wp/instances/<mid>/
 worktree_root    = from instance_meta.md, or project_root for default/--no-worktree
 ```
 
@@ -168,6 +205,9 @@ Do not move `agents/`, `skills/`, `hooks/`, or `archive/`.
 | `.wp/hooks/mission-worktree-bootstrap.sh` | Copy `packages/hooks/templates/mission-worktree-bootstrap.sh` (chmod +x) |
 | `.wp/skills/_index.md` | Seed from template |
 | `.wp/skills/caveman-wire.md` | Copy `packages/skills/wp/caveman-wire.md` |
+| `.wp/VERSION` | Write `framework_version` from manifest |
+
+On bootstrap, if `.wp/agents/orchestrator.md` already exists, do **not** overwrite framework shell (use `npx waypoint-skills update --project` between missions). Print `UPDATE_AVAILABLE` when `.wp/VERSION` is behind shipped `framework_version` (non-blocking).
 
 ### 1f — Git worktree provisioning
 
@@ -190,7 +230,7 @@ After instance bootstrap, append or update row in `.wp/registry.md` (see referen
 
 ### 1h — Optional verification hooks
 
-If the project uses Cursor hooks and user has not declined: offer verification-checkpoint hooks from `~/.cursor/hooks/verification-checkpoint-*.sh`.
+If user has not declined: resolve `verification_hooks_glob` for `host` (Phase 0 lookup). If glob matches files on disk, offer to copy verification-checkpoint hooks into project hooks. If no matches, skip silently — do not error or warn.
 
 ### Bootstrap confirmation
 
@@ -203,9 +243,20 @@ Print once when framework shell or new instance was created:
 
 ## Phase 2: Orchestration Routing
 
-**Default: Task delegation** — invoke `orchestrator` subagent via Task tool.
+Delegation uses the Task tool on all Task-capable hosts (`cursor`, `claude-code`). Path lookup and nesting limits vary by `host` (Phase 0).
 
-Do **not** adopt Orchestrator persona inline unless Task is unavailable.
+### Host delegation models
+
+| `host` | Model | Max Task depth from router | Notes |
+|--------|-------|----------------------------|-------|
+| `cursor` | Task subagent hops | **1** — wp→orchestrator only | Orchestrator owns further Task→worker/validator/explore/shell; worker Observe inline only |
+| `claude-code` | Task subagent hops | **1** — wp→orchestrator only | Same nesting policy as cursor |
+
+**Both hosts:** Router **never** adopts Orchestrator, Worker, or Validator persona. Router invokes `Task → orchestrator` with caveman wire payload, then stops.
+
+**Nesting from orchestrator (both hosts):** Task → `worker` \| `validator` \| `explore` \| `shell` (one hop each). **No** Task→explore/shell during Scope. Worker uses inline Read/Grep/Glob/Shell for Observe — **no** worker→explore/shell Task nesting.
+
+**Fallback (Task tool unavailable):** Read `resolve(host, orchestrator_agent)` and adopt Orchestrator persona inline; switch to worker/validator personas at phase boundaries; handoffs under `wp_root/handoffs/`. Record `deleg: persona-switch` in wire.
 
 ### Hand-off payload
 
@@ -216,6 +267,7 @@ Use **caveman wire** format (see `.wp/skills/caveman-wire.md`):
 
 obj: [verbatim user objective]
 mid: [mission id]
+host: cursor|claude-code
 boot: initialized|existing
 project_root: [absolute path to git repo]
 wp_root: .wp/instances/<mid>/
@@ -223,12 +275,31 @@ worktree_root: [absolute path — where workers edit code]
 phase: [Scope|Contract|Plan|Delegation|Negotiation|Complete|Paused]
 pause: yes|no
 bg: yes|no
+deleg: task
 style: caveman wire between agents; normal prose to user
 impl: ponytail full — reuse codebase before new code
-instr: current phase only; multi-tool/MCP → Task subagents; compact wire returns; all paths relative to wp_root unless code edits (worktree_root)
+instr: [host-specific — see below]
 ```
 
-**Background policy:** `bg: yes` (Task `run_in_background: true`) for **new** instance starts. `bg: no` for `resume`, `--foreground`, or when user is in active negotiation on this `mid`.
+**`instr` by host:**
+
+| `host` | `instr` |
+|--------|---------|
+| `cursor` | current phase only; orchestrator→worker\|validator\|explore\|shell via Task (max 1 hop each); no Task during Scope; worker Observe inline only; compact wire returns; paths relative to wp_root unless code edits (worktree_root) |
+| `claude-code` | same as cursor |
+
+### Background policy (`bg`)
+
+| `host` | Policy |
+|--------|--------|
+| `cursor` | `bg: yes` (Task `run_in_background: true`) for **new** instance starts. `bg: no` for `resume`, `--foreground`, or active negotiation on this `mid`. |
+| `claude-code` | same as cursor |
+
+### Routing actions (both hosts)
+
+**Default:** Task → `orchestrator` subagent with hand-off payload (`deleg: task`, `bg` per policy above). Do **not** adopt Orchestrator persona inline.
+
+**Fallback (Task unavailable):** Read `resolve(host, orchestrator_agent)`; adopt Orchestrator persona inline (`deleg: persona-switch`).
 
 ### Conflict handling (scoped to `mid`)
 
@@ -259,15 +330,18 @@ On resume, Orchestrator opens with **Resume Summary** — never restart Scope un
 ## Execution Order
 
 ```
+0. Phase 0: host detection (once per session) + cache host + resolved paths
 1. Parse trigger + flags + mid + objective (or lifecycle command)
 2. Workspace precondition check
-3. Lifecycle command? → handle and stop (except resume → step 7)
+3. Lifecycle command? → handle and stop (except resume → step 8)
 4. Phase 1a–1e: framework shell bootstrap if .wp/ missing
 5. Legacy migration (1c) if needed
 6. Phase 1d–1g: instance bootstrap + worktree for this mid
 7. Ensure orchestrator.md + seeds exist (idempotent)
 8. Phase detection from wp_root state
-9. Task → orchestrator subagent with hand-off payload (background per policy)
+9. Phase 2 routing:
+   - Task → orchestrator (bg per policy; deleg: task) on cursor and claude-code
+   - Fallback only: read orchestrator_agent; persona-switch; deleg: persona-switch
 ```
 
 Never write application code in bootstrap/routing. Never skip gitignore isolation.
@@ -280,12 +354,13 @@ Scope → Contract (user approves) → Plan → Worker → Validator → Bookkee
                               └──── BLOCK / revise-contract ───────┘
 ```
 
-| After | Invoke via Task subagent |
-|-------|--------------------------|
+| After | Invoke via Task subagent (both hosts) |
+|-------|----------------------------------------|
 | Task assignment | `worker` (payload includes `worktree_root`, `wp_root`, `mid`) |
 | Worker handoff | `validator` (same `mid` + `wp_root`) |
 | Task status transition | `mission-control-bookkeeping` skill |
 | Reusable insight | `encode-skill` |
+| Worker Observe (heavy reads) | **Inline** Read/Grep/Glob/Shell — no nested Task |
 
 ## Approval Gates
 
@@ -301,16 +376,20 @@ All agent-to-agent communication uses **caveman wire** per `.wp/skills/caveman-w
 
 ### 2. Ponytail — implementation (mandatory for worker)
 
-Worker and plan tasks follow **ponytail full** (`~/.cursor/skills/ponytail/SKILL.md`). Workers edit code in `worktree_root` only.
+Worker and plan tasks follow **ponytail full** at `resolve(host, ponytail_path)` (Phase 0). Workers edit code in `worktree_root` only.
 
 ## Context Preservation (mandatory)
 
 | Role | Delegates to | Keeps in context |
 |------|--------------|------------------|
-| wp skill / router | `orchestrator` via Task | objective, mid, phase, worktree_root |
-| orchestrator | `worker`, `validator`, `explore`, `shell` | plan state for this `mid` only |
-| worker | `explore`, `shell` for heavy Observe | single task; **worktree_root** for edits |
-| validator | `shell`, scrutiny, browser subagents | gate signal; same `mid` as worker |
+| wp router | `orchestrator` via Task | objective, `mid`, phase, `worktree_root`, `host` |
+| orchestrator | `worker`, `validator`, `explore`, `shell` via Task | plan state for this `mid` only |
+| worker | inline tools only for Observe | single task; **worktree_root** for edits |
+| validator | inline shell/scrutiny/browser tools where available | gate signal; same `mid` as worker |
+
+All roles keep: objective, `mid`, phase, `worktree_root`, `host`, `wp_root` for this instance only.
+
+**Persona-switch fallback only** (Task unavailable): router reads `orchestrator_agent`; orchestrator reads `worker_agent` / `validator_agent` at phase boundaries.
 
 ## Related Artifacts
 
@@ -318,10 +397,10 @@ Worker and plan tasks follow **ponytail full** (`~/.cursor/skills/ponytail/SKILL
 |---------------|------|
 | `caveman-wire.md` / `caveman` skill | Inter-agent compressed state |
 | `ponytail` skill | Minimal implementation, reuse-first |
-| `wp` subagent | Isolated bootstrap + route via Task |
-| `orchestrator` subagent | Planning, delegation loop per instance |
-| `worker` subagent | Single-task implementation in worktree |
-| `validator` subagent | Assertion verification gate |
+| `wp` router | Bootstrap + route via Task → orchestrator |
+| `orchestrator` role | Planning, delegation loop per instance |
+| `worker` role | Single-task implementation in worktree |
+| `validator` role | Assertion verification gate |
 | mission-control-bookkeeping | Ledger after task transitions |
 | `mission-worktree-bootstrap.sh` | Git worktree provisioning |
 

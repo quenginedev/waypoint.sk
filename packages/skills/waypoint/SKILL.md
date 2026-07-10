@@ -58,6 +58,30 @@ npx waypoint-skills status --platform cursor --global
 npx waypoint-skills instances
 ```
 
+## Update
+
+Waypoint has **layered updates** — toolkit (global skills/agents/rules) vs project framework shell (`.wp/agents`, `.wp/hooks`, `.wp/skills`). Instance state under `.wp/instances/` is never overwritten.
+
+```bash
+# Check version drift (dry-run)
+npx waypoint-skills update --check
+
+# Update global toolkit (skills, agents, rules, hooks)
+npx waypoint-skills update
+
+# Refresh .wp/ framework shell in current project (between missions)
+npx waypoint-skills update --project
+
+# Run framework migrations only
+npx waypoint-skills migrate
+```
+
+**In chat:** `wp: update` runs `--check` and suggests commands. `wp: update --yes` runs `--project` when safe.
+
+- Symlink installs update in place when re-run; copy installs are replaced on `update`.
+- `--project` refuses when a mission has tasks `in_progress` unless `--force`.
+- `doctor` reports toolkit install mode and project framework drift.
+
 ## Manifest
 
 `manifest.json` — platforms, skills (`wp`, `caveman`, `ponytail`, `waypoint`, taste skills), agents, rules.

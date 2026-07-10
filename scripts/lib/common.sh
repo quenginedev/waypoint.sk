@@ -70,6 +70,17 @@ resolve_install_base() {
 
 link_or_copy() {
   local src="$1" dest="$2" mode="${3:-symlink}"
+  link_or_copy_inner "$src" "$dest" "$mode" "skip"
+}
+
+# Force overwrite on update (remove stale symlink/copy, reinstall)
+link_or_copy_force() {
+  local src="$1" dest="$2" mode="${3:-symlink}"
+  link_or_copy_inner "$src" "$dest" "$mode" "force"
+}
+
+link_or_copy_inner() {
+  local src="$1" dest="$2" mode="${3:-symlink}" policy="${4:-skip}"
   mkdir -p "$(dirname "$dest")"
   if [[ -e "$dest" || -L "$dest" ]]; then
     local src_real dest_real
@@ -78,8 +89,12 @@ link_or_copy() {
     if [[ "$dest_real" == "$src_real" ]]; then
       return 0
     fi
-    warn "exists, skipping: $dest"
-    return 0
+    if [[ "$policy" == "force" ]]; then
+      rm -rf "$dest"
+    else
+      warn "exists, skipping: $dest"
+      return 0
+    fi
   fi
   case "$mode" in
     symlink) ln -s "$src" "$dest" ;;
@@ -90,9 +105,23 @@ link_or_copy() {
 
 install_file() {
   local src="$1" dest="$2"
+  install_file_inner "$src" "$dest" "skip"
+}
+
+install_file_force() {
+  local src="$1" dest="$2"
+  install_file_inner "$src" "$dest" "force"
+}
+
+install_file_inner() {
+  local src="$1" dest="$2" policy="${3:-skip}"
   mkdir -p "$(dirname "$dest")"
   if [[ -f "$dest" ]]; then
-    warn "exists, skipping: $dest"
+    if [[ "$policy" == "force" ]]; then
+      cp "$src" "$dest"
+    else
+      warn "exists, skipping: $dest"
+    fi
   else
     cp "$src" "$dest"
   fi
@@ -212,4 +241,86 @@ uninstall_platform() {
       remove_target "${base}/${rules_dir}/${rule}${rules_ext}"
     done
   fi
+}
+
+update_platform() {
+  local platform="$1" scope="$2" mode="$3" repo_root="$4"
+  local base skills_dir agents_dir rules_dir hooks_dir rules_ext
+
+  base="$(resolve_install_base "$platform" "$scope")"
+  skills_dir="$(platform_config "$platform" skills)"
+  agents_dir="$(platform_config "$platform" agents)"
+  rules_dir="$(platform_config "$platform" rules)"
+  hooks_dir="$(platform_config "$platform" hook_templates)"
+  rules_ext="$(platform_config "$platform" rules_ext)"
+  [[ -z "$rules_ext" || "$rules_ext" == "null" ]] && rules_ext=".mdc"
+
+  local label
+  label="$(platform_config "$platform" label)"
+  log "update platform=$platform ($label) scope=$scope base=$base mode=$mode"
+
+  if [[ -n "$skills_dir" && "$skills_dir" != "null" ]]; then
+    mkdir -p "${base}/${skills_dir}"
+    for skill in $(read_manifest_skills); do
+      link_or_copy_force "${repo_root}/packages/skills/${skill}" "${base}/${skills_dir}/${skill}" "$mode"
+      log "  skill: ${skill}"
+    done
+  fi
+
+  if [[ -n "$agents_dir" && "$agents_dir" != "null" ]]; then
+    mkdir -p "${base}/${agents_dir}"
+    for agent in $(read_manifest_agents); do
+      link_or_copy_force "${repo_root}/packages/agents/${agent}.md" "${base}/${agents_dir}/${agent}.md" "$mode"
+      log "  agent: ${agent}"
+    done
+  fi
+
+  if [[ -n "$rules_dir" && "$rules_dir" != "null" ]]; then
+    mkdir -p "${base}/${rules_dir}"
+    for rule in $(read_manifest_rules); do
+      local src_ext=".mdc" dest_ext="$rules_ext"
+      if [[ "$platform" == "antigravity" ]]; then
+        install_file_force "${repo_root}/packages/rules/${rule}.mdc" "${base}/${rules_dir}/${rule}${dest_ext}"
+      else
+        link_or_copy_force "${repo_root}/packages/rules/${rule}${src_ext}" "${base}/${rules_dir}/${rule}${dest_ext}" "$mode"
+      fi
+      log "  rule: ${rule}"
+    done
+  fi
+
+  if [[ -n "$hooks_dir" && "$hooks_dir" != "null" ]]; then
+    mkdir -p "${base}/${hooks_dir}"
+    for hook in $(read_manifest_hooks); do
+      install_file_force "${repo_root}/packages/hooks/templates/${hook}" "${base}/${hooks_dir}/${hook}"
+      chmod +x "${base}/${hooks_dir}/${hook}" 2>/dev/null || true
+      log "  hook: ${hook}"
+    done
+  fi
+
+  echo "$base"
+}
+
+# Refresh .wp/ framework shell only — never touches instances/
+refresh_project_framework() {
+  local project_root="$1" repo_root="$2"
+  local fw_version
+  fw_version="$(jq -r '.framework_version // .version' "${repo_root}/manifest.json")"
+
+  mkdir -p "${project_root}/.wp"/{agents,skills,hooks}
+
+  install_file_force "${repo_root}/packages/agents/orchestrator.md" "${project_root}/.wp/agents/orchestrator.md"
+  install_file_force "${repo_root}/packages/skills/wp/caveman-wire.md" "${project_root}/.wp/skills/caveman-wire.md"
+
+  local index_tpl="${repo_root}/packages/skills/wp/templates/_index.md"
+  if [[ -f "$index_tpl" ]]; then
+    install_file_force "$index_tpl" "${project_root}/.wp/skills/_index.md"
+  fi
+
+  for hook in $(read_manifest_hooks); do
+    install_file_force "${repo_root}/packages/hooks/templates/${hook}" "${project_root}/.wp/hooks/${hook}"
+    chmod +x "${project_root}/.wp/hooks/${hook}" 2>/dev/null || true
+  done
+
+  printf '%s\n' "$fw_version" > "${project_root}/.wp/VERSION"
+  log "refreshed framework shell (v${fw_version})"
 }

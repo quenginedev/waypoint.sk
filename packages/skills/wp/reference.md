@@ -4,10 +4,49 @@ Authoritative bootstrap lives in [SKILL.md](SKILL.md). Part of **Waypoint Skills
 
 **Framework version:** 1.3.0 (multi-instance + git worktrees)
 
+## Phase 0 — Host Detection
+
+Run once per session before bootstrap (see SKILL.md). Cache `host` for all lifecycle commands in that session.
+
+| `host` | Detection |
+|--------|-----------|
+| `cursor` | `${project_root}/.cursor/` **or** `~/.cursor/` exists |
+| `claude-code` | otherwise |
+
+### Path lookup (resolve at runtime)
+
+Expand `~` to `$HOME`. Paths relative to `project_root` unless prefixed with `~`.
+
+| Key | `cursor` | `claude-code` | Fallback (first existing) |
+|-----|----------|---------------|---------------------------|
+| `ponytail_path` | `~/.cursor/skills/ponytail/SKILL.md` | `.claude/skills/ponytail/SKILL.md` | `.wp/skills/ponytail.md` |
+| `caveman_path` | `~/.cursor/skills/caveman/SKILL.md` | `.claude/skills/caveman/SKILL.md` | `.wp/skills/caveman-wire.md` |
+| `verification_hooks_glob` | `~/.cursor/hooks/verification-checkpoint-*.sh` | `.claude/hooks/verification-checkpoint-*.sh` | skip if none |
+| `orchestrator_agent` | `~/.cursor/agents/orchestrator.md` | `.claude/agents/orchestrator.md` | `.wp/agents/orchestrator.md` |
+| `worker_agent` | `~/.cursor/agents/worker.md` | `.claude/agents/worker.md` | `.wp/agents/worker.md` |
+| `validator_agent` | `~/.cursor/agents/validator.md` | `.claude/agents/validator.md` | `.wp/agents/validator.md` |
+| `toolkit_wp_skill` | `~/.cursor/skills/wp/SKILL.md` | `.claude/skills/wp/SKILL.md` | — |
+
+Optional paths: if missing on disk, skip silently. Mandatory agent defs: seed `.wp/agents/orchestrator.md` in Phase 1e.
+
+### Delegation by host
+
+| `host` | Mechanism | Task depth from router |
+|--------|-----------|------------------------|
+| `cursor` | Task tool: wp→orchestrator; orchestrator→worker\|validator\|explore\|shell | 1 hop (router only) |
+| `claude-code` | same as cursor | 1 hop (router only) |
+
+Worker Observe: inline Read/Grep/Glob/Shell only — no worker→explore/shell nesting. Scope phase: no Task→explore/shell from orchestrator.
+
+Background (`bg: yes`): **both hosts** on new instance starts. `bg: no` for `resume`, `--foreground`, or active negotiation.
+
+**Fallback (Task unavailable):** persona-switch — read `.wp/agents/*.md` as roles; handoffs in `wp_root/handoffs/`.
+
 ## Directory Layout (v1.3)
 
 ```
 .wp/
+├── VERSION                   # framework_version (toolkit compares on update --check)
 ├── registry.md
 ├── agents/orchestrator.md
 ├── skills/{_index.md,caveman-wire.md}
@@ -136,7 +175,7 @@ Set `Approved: yes` only after user confirms with `approve contract` or equivale
 **framework_version:** 1.3.0
 **mid:** [id]
 **bootstrapped_at:** [ISO date]
-**orchestrator_source:** ~/.cursor/agents/orchestrator.md
+**orchestrator_source:** [resolve(host, orchestrator_agent) at bootstrap]
 **Mission:** [from mission_profile.md objective]
 **worktree_root:** [from instance_meta.md]
 **Started:** [ISO date]
@@ -171,6 +210,8 @@ Append-only event log (newest at bottom).
 
 ### skills/_index.md
 
+Seed at bootstrap. Agent resolves full skill paths via Phase 0 lookup when reading; template uses placeholders:
+
 ```markdown
 # Mission Skills Index
 
@@ -179,9 +220,11 @@ Mandatory for all mission agents:
 | Skill | Path | Use |
 |-------|------|-----|
 | caveman-wire | .wp/skills/caveman-wire.md | Inter-agent handoffs, reports, ledger |
-| caveman (full) | ~/.cursor/skills/caveman/SKILL.md | Style reference |
-| ponytail (full) | ~/.cursor/skills/ponytail/SKILL.md | Worker implementation; orchestrator planning |
+| caveman (full) | [resolve(host, caveman_path)] | Style reference |
+| ponytail (full) | [resolve(host, ponytail_path)] | Worker implementation; orchestrator planning |
 ```
+
+After bootstrap, agents call `resolve(host, …)` — do not assume paths in the seeded file are final if host paths differ.
 
 ## Legacy Migration (v1.2 → v1.3)
 
@@ -352,17 +395,26 @@ Provide: `wp: [@id] [what you want built or fixed]`
 
 ## orchestrator.md Missing
 
-1. Copy from `~/.cursor/agents/orchestrator.md` if present
-2. Else Task → `orchestrator` subagent with hand-off payload from SKILL.md
+1. Copy from `resolve(host, orchestrator_agent)` if present on disk
+2. Else copy from `packages/agents/orchestrator.md` into `.wp/agents/orchestrator.md`
+3. **Both hosts:** Task → orchestrator with hand-off payload (`deleg: task`)
+4. **Fallback (Task unavailable):** Read `.wp/agents/orchestrator.md` and adopt Orchestrator persona inline (`deleg: persona-switch`)
 
 ## Verification Hooks (optional)
 
-Offer to copy from `~/.cursor/hooks/`:
+Resolve `verification_hooks_glob` for `host`. If matches exist, offer to copy into project (user may decline):
 
-- `verification-checkpoint-on-handoff.sh`
-- `verification-checkpoint-on-validation-report.sh`
-- `verification-checkpoint-gate-plan.sh`
-- `lib/verification-checkpoint-common.sh`
+| File (typical) | Purpose |
+|----------------|---------|
+| `verification-checkpoint-on-handoff.sh` | Gate at worker handoff |
+| `verification-checkpoint-on-validation-report.sh` | Gate at validation report |
+| `verification-checkpoint-gate-plan.sh` | Gate at plan approval |
+| `lib/verification-checkpoint-common.sh` | Shared lib |
+
+**`cursor` source dir:** dirname of first glob match under `~/.cursor/hooks/`  
+**`claude-code` source dir:** `${project_root}/.claude/hooks/` or first glob match
+
+If no files match, skip silently.
 
 Project-local runner: `.wp/hooks/run-assertions.sh`
 
@@ -385,6 +437,21 @@ mv "$INST" "$ARCHIVE/"
 ```
 
 Framework shell (`agents/`, `skills/`, `hooks/`, `registry.md`) stays in place.
+
+## Updates (v1.3+)
+
+Three layers — never conflate:
+
+| Layer | Path | Update |
+|-------|------|--------|
+| Toolkit | `resolve(host, toolkit_wp_skill)` parent dir; host agents/rules dirs | `npx waypoint-skills update` |
+| Framework shell | `.wp/agents`, `.wp/hooks`, `.wp/skills`, `.wp/VERSION` | `npx waypoint-skills update --project` |
+| Instance state | `.wp/instances/<mid>/` | `npx waypoint-skills migrate` only |
+
+- Bootstrap seeds framework shell once (`cp` if missing); does not overwrite on repeat `/wp`.
+- `--project` blocks when `active_plan.md` has `in_progress` tasks unless `--force`.
+- `wp: update` → `--check`; `wp: update --yes` → `--project` when safe.
+- Migrations live in `scripts/migrations/` (idempotent; e.g. `1.2.0-to-1.3.0.sh`).
 
 ## Subagent Return Format (caveman wire)
 
@@ -409,3 +476,42 @@ worktree: [path if worker]
 | Validator | Reject over-engineered tests that shape to implementation |
 
 Worker handoff `skip:` field documents YAGNI deferrals.
+
+## Host Portability Smoke Test
+
+Run after changing delegation or path lookup logic. Objective: trivial no-op mission; inspect **actual** tool sequence — do not trust spec alone.
+
+```text
+wp: @test-mission say hello
+```
+
+### Expected signals
+
+| Check | `cursor` | `claude-code` |
+|-------|----------|---------------|
+| Phase 0 | `host: cursor` in wire/handoff | `host: claude-code` |
+| Bootstrap | `.wp/instances/test-mission/` created | same |
+| Routing | Task → orchestrator (1 hop from router) | same |
+| `bg` in wire | `bg: yes` on new instance | `bg: yes` on new instance |
+| `deleg` in wire | `task` | `task` |
+| Scope phase | Orchestrator must **not** Task→explore/shell before Scope reply | same |
+| Worker phase | Task → worker; worker must **not** Task→explore/shell | same |
+| Nesting depth | ≤3 Task hops total (wp→orch, orch→worker, orch→validator) | same |
+
+### Cursor validation script
+
+```bash
+# Host detection
+test -d .cursor || test -d "$HOME/.cursor" && echo host=cursor || echo host=claude-code
+
+# After wp: @test-mission say hello — confirm:
+test -d .wp/instances/test-mission
+grep -q 'host: cursor' .wp/instances/test-mission/handoffs/*.md 2>/dev/null || true
+# Transcript: exactly one Task from router (orchestrator) before Scope reply (manual review)
+```
+
+### Claude Code validation
+
+After `wp: @test-mission say hello`, confirm transcript shows exactly one Task from router (orchestrator) before Scope reply; orchestrator must not chain Task→explore during Scope. When Delegation runs, Task → worker is allowed; worker turn must use inline reads only.
+
+Clean up: `wp: abort @test-mission` (confirm) or remove `.wp/instances/test-mission/` manually between hosts.

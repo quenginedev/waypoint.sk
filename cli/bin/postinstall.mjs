@@ -9,6 +9,8 @@ import { repoRoot } from './lib/paths.mjs';
 const scripts = [
   'scripts/waypoint',
   'scripts/install.sh',
+  'scripts/update.sh',
+  'scripts/migrate.sh',
   'scripts/uninstall.sh',
   'scripts/detect-platform.sh',
 ];

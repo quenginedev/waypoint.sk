@@ -6,7 +6,7 @@ Applies to: orchestrator ↔ worker ↔ validator ↔ bookkeeping payloads, `wp_
 
 **Not** for user-facing scope dialogue (normal prose unless user wants caveman). **Yes** for all agent-to-agent artifacts.
 
-Read full style rules: `~/.cursor/skills/caveman/SKILL.md`. Wire default: **caveman full**. Wire only: **caveman ultra**.
+Read full style rules at `resolve(host, caveman_path)` (Phase 0 in wp SKILL.md). Wire default: **caveman full**. Wire only: **caveman ultra**.
 
 ## Path Conventions (v1.3)
 

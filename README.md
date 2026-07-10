@@ -311,6 +311,36 @@ wp: resume @api-payments
 
 Non-default `@id` instances get an isolated git worktree at `../<ProjectName>-missions/<mid>/`.
 
+## Updating
+
+Waypoint has **three layers** — update them separately:
+
+| Layer | What | Command |
+|-------|------|---------|
+| **Toolkit** | Global skills, agents, rules, hooks | `npx waypoint-skills update` |
+| **Framework shell** | `.wp/agents`, `.wp/hooks`, `.wp/skills` | `npx waypoint-skills update --project` |
+| **Instance state** | `.wp/instances/<mid>/` | Never overwritten — `migrate` only |
+
+```bash
+# Dry-run: show package vs project framework drift
+npx waypoint-skills update --check
+
+# Update global toolkit (symlink installs refresh in place)
+npx waypoint-skills update
+
+# Refresh project .wp/ shell between missions
+npx waypoint-skills update --project
+
+# Run framework migrations (e.g. v1.2 → v1.3 layout)
+npx waypoint-skills migrate
+```
+
+**Safety:** `--project` refuses when a mission has tasks `in_progress` (use `wp: pause` first, or `--force`). Bootstrap never overwrites an existing framework shell — use `update --project` explicitly.
+
+**In chat:** `wp: update` checks drift; `wp: update --yes` runs `--project` when safe.
+
+`doctor` reports install mode (symlink vs copy) and project framework drift.
+
 ## Repository layout
 
 ```
@@ -326,6 +356,9 @@ waypoint.sk/
 │   └── hooks/templates/
 ├── scripts/
 │   ├── install.sh
+│   ├── update.sh
+│   ├── migrate.sh
+│   ├── migrations/
 │   ├── detect-platform.sh
 │   └── waypoint
 └── docs/
@@ -341,7 +374,7 @@ npx waypoint-skills uninstall --platform auto --global
 
 ## Framework version
 
-**1.3.0** — multi-instance namespacing + git worktrees per `@mid`.
+**1.3.0** — multi-instance namespacing + git worktrees per `@mid`; layered `update` / `migrate` commands.
 
 ## License
 

@@ -34,11 +34,25 @@ npx skills add quenginedev/waypoint.sk --list
 | Command | Description |
 |---------|-------------|
 | `install` | Install to detected or chosen platforms |
+| `update` | Update toolkit; `--project` refreshes `.wp/` framework shell |
+| `update --check` | Dry-run version drift report |
+| `migrate` | Run framework migrations in current project |
 | `uninstall` | Remove installed symlinks/copies |
 | `detect` | List detected AI assistants |
-| `doctor` | Check jq, git, manifest |
+| `doctor` | Check jq, git, manifest, version drift |
 | `status` | Verify installed skills/agents/rules |
 | `bootstrap` | Create `.wp/` in current git repo |
+
+## Updating
+
+```bash
+npx waypoint-skills update --check    # drift report
+npx waypoint-skills update            # global skills/agents/rules
+npx waypoint-skills update --project  # .wp/ framework shell (between missions)
+npx waypoint-skills migrate           # layout migrations only
+```
+
+Instance state (`.wp/instances/`) is never overwritten. Use `wp: update` in chat to check drift.
 
 ## Requirements
 

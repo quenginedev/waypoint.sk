@@ -1,9 +1,9 @@
 {
   "name": "waypoint.sk",
   "display_name": "Waypoint Skills",
-  "version": "1.3.0",
+  "version": "1.3.3",
   "description": "Waypoint Skills — multi-platform agentic skills distribution (wp framework, agents, rules, hooks)",
-  "framework_version": "1.3.0",
+  "framework_version": "1.3.3",
   "platforms": {
     "cursor": {
       "label": "Cursor",

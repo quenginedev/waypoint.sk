@@ -112,6 +112,7 @@ Trigger: /wp [objective]   or   wp: list | status | resume
 
 CLI:
   npx waypoint-skills install -y
+  npx waypoint-skills update
   npx waypoint-skills doctor
   npx waypoint-skills bootstrap
 

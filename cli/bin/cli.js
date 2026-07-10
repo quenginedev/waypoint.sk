@@ -5,6 +5,8 @@
  *
  * Usage:
  *   npx waypoint-skills install [--platform auto] [--global|--local] [-y]
+ *   npx waypoint-skills update [--platform auto] [--project] [--check] [--force]
+ *   npx waypoint-skills migrate
  *   npx waypoint-skills doctor
  *   npx waypoint-skills detect
  *   npx waypoint-skills bootstrap [--mid ID]
@@ -27,6 +29,8 @@ const HELP = `Waypoint Skills CLI — multi-platform agentic skills (wp, agents,
 
 Usage:
   waypoint-skills install [options]   Install skills, agents, rules, hooks
+  waypoint-skills update [options]      Update toolkit; optional --project for .wp/ shell
+  waypoint-skills migrate             Run framework migrations in current project
   waypoint-skills uninstall [options] Remove symlinks/copies
   waypoint-skills detect              Show detected AI assistants
   waypoint-skills doctor              Check prerequisites
@@ -99,6 +103,12 @@ async function main() {
     case 'install':
       runBash(installScript(), normalizeInstallArgs(args.slice(1)));
       break;
+    case 'update':
+      runBash(join(repoRoot(), 'scripts/update.sh'), args.slice(1));
+      break;
+    case 'migrate':
+      runBash(join(repoRoot(), 'scripts/migrate.sh'), [process.cwd(), repoRoot()]);
+      break;
     case 'uninstall':
       runBash(join(repoRoot(), 'scripts/uninstall.sh'), args.slice(1));
       break;
@@ -108,6 +118,7 @@ async function main() {
     case 'doctor':
     case 'status':
     case 'bootstrap':
+    case 'check-update':
     case 'instances':
     case 'instance':
     case 'mission-bootstrap':
